@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useEffect, useState } from "react";
 import { loadSettings, saveSettings, TranslationResult } from "../lib/store";
@@ -16,26 +17,20 @@ export default function TranslationWindow() {
   const [settings, setSettings]   = useState(loadSettings);
   const [settingsSaved, setSaved] = useState(false);
 
-  // Auto-open settings if no API key configured
   useEffect(() => {
     if (!loadSettings().apiKey) setTab("settings");
   }, []);
 
-  // Listen to events from Rust
   useEffect(() => {
     const unlisteners: (() => void)[] = [];
 
-    // Rust tells us to start capture — we supply the settings
     listen("trigger-capture", async () => {
       const s = loadSettings();
       setStatus("translating");
       setTab("translation");
       setResult(null);
       try {
-        await invoke("capture_and_translate", {
-          apiKey: s.apiKey,
-          targetLang: s.targetLanguage,
-        });
+        await invoke("capture_and_translate", { apiKey: s.apiKey, targetLang: s.targetLanguage });
       } catch (e) {
         setStatus("error");
         setErrorMsg(String(e));
@@ -43,19 +38,14 @@ export default function TranslationWindow() {
     }).then(fn => unlisteners.push(fn));
 
     listen("translation-status", (e: { payload: unknown }) => {
-      if (e.payload === "translating") {
-        setStatus("translating");
-        setResult(null);
-      }
+      if (e.payload === "translating") { setStatus("translating"); setResult(null); }
     }).then(fn => unlisteners.push(fn));
 
     listen<TranslationResult>("translation-result", (e) => {
       setResult(e.payload);
       setStatus("idle");
       setTab("translation");
-      if (loadSettings().autoCopy) {
-        writeText(e.payload.translatedText).catch(() => {});
-      }
+      if (loadSettings().autoCopy) writeText(e.payload.translatedText).catch(() => {});
     }).then(fn => unlisteners.push(fn));
 
     listen<string>("translation-error", (e) => {
@@ -64,9 +54,7 @@ export default function TranslationWindow() {
       setTab("translation");
     }).then(fn => unlisteners.push(fn));
 
-    listen<string>("show-tab", (e) => {
-      setTab(e.payload as Tab);
-    }).then(fn => unlisteners.push(fn));
+    listen<string>("show-tab", (e) => setTab(e.payload as Tab)).then(fn => unlisteners.push(fn));
 
     return () => unlisteners.forEach(fn => fn());
   }, []);
@@ -90,28 +78,20 @@ export default function TranslationWindow() {
     setResult(null);
     setTab("translation");
     try {
-      await invoke("capture_and_translate", {
-        apiKey: s.apiKey,
-        targetLang: s.targetLanguage,
-      });
+      await invoke("capture_and_translate", { apiKey: s.apiKey, targetLang: s.targetLanguage });
     } catch (e) {
       setStatus("error");
       setErrorMsg(String(e));
     }
   };
 
-  const handleSaveSettings = () => {
-    saveSettings(settings);
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
-  };
-
   return (
     <div className="flex flex-col h-screen w-screen select-none" style={windowStyle}>
 
       {/* Title bar */}
-      <div className="flex items-center justify-between px-4 pt-3 pb-2 shrink-0"
-        data-tauri-drag-region style={{ cursor: "default" }}>
+      <div className="flex items-center justify-between shrink-0"
+        style={{ padding: "1rem", paddingBottom: "0.5rem" }}
+        data-tauri-drag-region>
         <div className="flex items-center gap-1.5">
           <button onClick={handleClose} className="w-3 h-3 rounded-full group"
             style={{ background: "#ff5f57", border: "none", cursor: "pointer" }} title="Close">
@@ -120,38 +100,26 @@ export default function TranslationWindow() {
           <div className="w-3 h-3 rounded-full" style={{ background: "#febc2e" }} />
           <div className="w-3 h-3 rounded-full" style={{ background: "#28c840" }} />
         </div>
-
         <span style={{ color: "rgba(255,255,255,0.28)", fontSize: 10, fontWeight: 700, letterSpacing: "0.12em" }}>
           TRANSLATEIT
         </span>
-
-        <div className="flex gap-1 p-0.5 rounded-lg" style={{ background: "rgba(255,255,255,0.06)" }}>
-          <TabPill active={tab === "translation"} onClick={() => setTab("translation")}>
-            <GlobeIcon />
-          </TabPill>
-          <TabPill active={tab === "settings"} onClick={() => setTab("settings")}>
-            <GearIcon />
-          </TabPill>
+        <div className="flex gap-1 p-0.5" style={{ background: "rgba(255,255,255,0.06)" }}>
+          <TabPill active={tab === "translation"} onClick={() => setTab("translation")}><GlobeIcon /></TabPill>
+          <TabPill active={tab === "settings"}    onClick={() => setTab("settings")}><GearIcon /></TabPill>
         </div>
       </div>
 
-      {/* Body */}
       <div className="flex-1 overflow-hidden flex flex-col">
         {tab === "translation" ? (
           <TranslationTab
-            result={result}
-            status={status}
-            errorMsg={errorMsg}
-            copied={copied}
-            onCopy={handleCopy}
-            onNew={handleNewTranslation}
+            result={result} status={status} errorMsg={errorMsg} copied={copied}
+            onCopy={handleCopy} onNew={handleNewTranslation}
             onOpenSettings={() => setTab("settings")}
           />
         ) : (
           <SettingsTab
-            settings={settings}
-            onChange={setSettings}
-            onSave={handleSaveSettings}
+            settings={settings} onChange={setSettings}
+            onSave={() => { saveSettings(settings); setSaved(true); setTimeout(() => setSaved(false), 2000); }}
             saved={settingsSaved}
           />
         )}
@@ -163,13 +131,8 @@ export default function TranslationWindow() {
 // ── Translation Tab ────────────────────────────────────────────────────────────
 
 function TranslationTab({ result, status, errorMsg, copied, onCopy, onNew, onOpenSettings }: {
-  result: TranslationResult | null;
-  status: Status;
-  errorMsg: string;
-  copied: boolean;
-  onCopy: () => void;
-  onNew: () => void;
-  onOpenSettings: () => void;
+  result: TranslationResult | null; status: Status; errorMsg: string;
+  copied: boolean; onCopy: () => void; onNew: () => void; onOpenSettings: () => void;
 }) {
   if (status === "translating") {
     return (
@@ -182,7 +145,7 @@ function TranslationTab({ result, status, errorMsg, copied, onCopy, onNew, onOpe
 
   if (status === "error") {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-4 px-6 text-center">
+      <div className="flex-1 flex flex-col items-center justify-center gap-4 text-center" style={{ padding: "1rem" }}>
         <div style={{ fontSize: 28 }}>⚠️</div>
         <p style={{ color: "rgba(255,110,110,0.9)", fontSize: 13, lineHeight: 1.6 }}>{errorMsg}</p>
         <div className="flex gap-2">
@@ -195,9 +158,9 @@ function TranslationTab({ result, status, errorMsg, copied, onCopy, onNew, onOpe
 
   if (!result) {
     return (
-      <div className="flex-1 flex flex-col items-center justify-center gap-5 px-6">
+      <div className="flex-1 flex flex-col items-center justify-center gap-5" style={{ padding: "1rem" }}>
         <div style={{
-          width: 56, height: 56, borderRadius: 16,
+          width: 56, height: 56,
           background: "rgba(99,102,241,0.1)",
           display: "flex", alignItems: "center", justifyContent: "center", fontSize: 26,
         }}>🌐</div>
@@ -209,41 +172,45 @@ function TranslationTab({ result, status, errorMsg, copied, onCopy, onNew, onOpe
             Click the menu bar icon or press ⌘⇧T
           </p>
         </div>
-        <Btn onClick={onNew} accent>Select Area to Translate</Btn>
+        <div className="flex flex-col items-center gap-2">
+          <Btn onClick={onNew} accent>Select Area to Translate</Btn>
+          <a
+            onClick={() => openUrl("https://elyagol.com")}
+            style={{ color: "rgba(255,255,255,0.18)", fontSize: 10, cursor: "pointer",
+              textDecoration: "none", letterSpacing: "0.04em" }}
+            onMouseEnter={e => (e.currentTarget.style.color = "rgba(255,255,255,0.45)")}
+            onMouseLeave={e => (e.currentTarget.style.color = "rgba(255,255,255,0.18)")}
+          >
+            elyagol.com
+          </a>
+        </div>
       </div>
     );
   }
 
   return (
     <div className="flex-1 flex flex-col overflow-hidden">
-      {/* Original */}
-      <div className="px-4 py-3" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+      <div style={{ padding: "1rem", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
         <SectionLabel>Original · {result.sourceLanguage.toUpperCase()}</SectionLabel>
         <p className="mt-1.5 text-sm leading-relaxed overflow-y-auto max-h-14"
           style={{ color: "rgba(255,255,255,0.42)" }}>
           {result.originalText}
         </p>
       </div>
-
-      {/* Hebrew */}
-      <div className="px-4 py-3 flex-1 flex flex-col overflow-hidden">
+      <div style={{ padding: "1rem", flex: 1, display: "flex", flexDirection: "column", overflow: "hidden" }}>
         <div className="flex items-center justify-between mb-2">
           <SectionLabel accent>Hebrew · עברית</SectionLabel>
           <span style={{ color: "rgba(255,255,255,0.18)", fontSize: 10 }}>via {result.method}</span>
         </div>
         <p className="overflow-y-auto flex-1" dir="rtl"
-          style={{
-            color: "rgba(255,255,255,0.95)", textAlign: "right",
+          style={{ color: "rgba(255,255,255,0.95)", textAlign: "right",
             fontSize: 22, fontWeight: 600, lineHeight: 1.5,
-            fontFamily: "'Helvetica Neue', 'Arial', sans-serif",
-          }}>
+            fontFamily: "'Helvetica Neue', 'Arial', sans-serif" }}>
           {result.translatedText}
         </p>
       </div>
-
-      {/* Footer */}
-      <div className="px-4 py-3 flex items-center justify-end gap-2"
-        style={{ borderTop: "1px solid rgba(255,255,255,0.06)" }}>
+      <div className="flex items-center justify-end gap-2"
+        style={{ padding: "0.75rem 1rem", borderTop: "1px solid rgba(255,255,255,0.06)" }}>
         <IconBtn onClick={onNew} title="New translation"><RefreshIcon /></IconBtn>
         <IconBtn onClick={onCopy} title={copied ? "Copied!" : "Copy"} active={copied}>
           {copied ? <CheckIcon /> : <CopyIcon />}
@@ -264,9 +231,22 @@ function SettingsTab({ settings, onChange, onSave, saved }: {
   const [showKey, setShowKey] = useState(false);
 
   return (
-    <div className="flex-1 flex flex-col px-4 pt-2 pb-4 gap-4 overflow-y-auto">
+    <div className="flex-1 flex flex-col gap-4 overflow-y-auto" style={{ padding: "1rem" }}>
 
-      <Field label="Google API Key" hint="Enable Translation API + Cloud Vision API in Google Cloud Console">
+      <Field
+        label="Google API Key"
+        hint={
+          <span>
+            Enable <strong>Translation API</strong> + <strong>Cloud Vision API</strong> in Google Cloud.{" "}
+            <a
+              onClick={() => openUrl("https://console.cloud.google.com/apis/library")}
+              style={{ color: "rgba(165,160,255,0.75)", cursor: "pointer", textDecoration: "underline" }}
+            >
+              How to get a key →
+            </a>
+          </span>
+        }
+      >
         <div className="relative">
           <input
             type={showKey ? "text" : "password"}
@@ -317,13 +297,13 @@ function SettingsTab({ settings, onChange, onSave, saved }: {
         </div>
         <kbd style={{
           background: "rgba(255,255,255,0.07)", border: "1px solid rgba(255,255,255,0.12)",
-          borderRadius: 6, padding: "3px 8px", fontSize: 12,
+          padding: "3px 8px", fontSize: 12,
           color: "rgba(255,255,255,0.65)", fontFamily: "monospace",
         }}>⌘⇧T</kbd>
       </div>
 
       <button onClick={onSave} style={{
-        marginTop: "auto", padding: "10px 0", borderRadius: 12,
+        marginTop: "auto", padding: "10px 0",
         fontSize: 13, fontWeight: 600, cursor: "pointer",
         background: saved ? "rgba(34,197,94,0.15)" : "rgba(99,102,241,0.2)",
         color: saved ? "rgba(134,239,172,1)" : "rgba(165,160,255,1)",
@@ -338,7 +318,7 @@ function SettingsTab({ settings, onChange, onSave, saved }: {
 
 // ── Small components ───────────────────────────────────────────────────────────
 
-function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
+function Field({ label, hint, children }: { label: string; hint?: React.ReactNode; children: React.ReactNode }) {
   return (
     <div>
       <label style={{ display: "block", color: "rgba(255,255,255,0.45)", fontSize: 11,
@@ -346,7 +326,7 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
         {label}
       </label>
       {children}
-      {hint && <p style={{ color: "rgba(255,255,255,0.2)", fontSize: 10, marginTop: 4 }}>{hint}</p>}
+      {hint && <p style={{ color: "rgba(255,255,255,0.22)", fontSize: 10, marginTop: 5, lineHeight: 1.6 }}>{hint}</p>}
     </div>
   );
 }
@@ -378,7 +358,7 @@ function Toggle({ value, onChange }: { value: boolean; onChange: (v: boolean) =>
 function TabPill({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button onClick={onClick} style={{
-      width: 28, height: 24, borderRadius: 7, border: "none", cursor: "pointer",
+      width: 28, height: 24, border: "none", cursor: "pointer",
       display: "flex", alignItems: "center", justifyContent: "center",
       background: active ? "rgba(255,255,255,0.1)" : "transparent",
       color: active ? "rgba(255,255,255,0.8)" : "rgba(255,255,255,0.3)",
@@ -390,7 +370,7 @@ function TabPill({ active, onClick, children }: { active: boolean; onClick: () =
 function Btn({ onClick, children, accent }: { onClick: () => void; children: React.ReactNode; accent?: boolean }) {
   return (
     <button onClick={onClick} style={{
-      padding: "6px 14px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: "pointer",
+      padding: "7px 16px", fontSize: 12, fontWeight: 500, cursor: "pointer",
       background: accent ? "rgba(99,102,241,0.18)" : "rgba(255,255,255,0.07)",
       color: accent ? "rgba(165,160,255,1)" : "rgba(255,255,255,0.55)",
       border: `1px solid ${accent ? "rgba(99,102,241,0.28)" : "rgba(255,255,255,0.1)"}`,
@@ -403,7 +383,7 @@ function IconBtn({ onClick, title, active, children }: {
 }) {
   return (
     <button onClick={onClick} title={title} style={{
-      width: 32, height: 32, borderRadius: 8, border: "none", cursor: "pointer",
+      width: 32, height: 32, border: "none", cursor: "pointer",
       display: "flex", alignItems: "center", justifyContent: "center",
       background: active ? "rgba(34,197,94,0.15)" : "rgba(255,255,255,0.06)",
       color: active ? "rgba(134,239,172,1)" : "rgba(255,255,255,0.5)",
@@ -431,7 +411,6 @@ function GearIcon()    { return <svg {...p}><circle cx="12" cy="12" r="3"/><path
 
 const windowStyle: React.CSSProperties = {
   background: "linear-gradient(160deg, rgba(16,16,22,0.97) 0%, rgba(20,20,32,0.97) 100%)",
-  borderRadius: 16,
   border: "1px solid rgba(255,255,255,0.07)",
   boxShadow: "0 32px 80px rgba(0,0,0,0.7), inset 0 0 0 0.5px rgba(255,255,255,0.04)",
   overflow: "hidden",
@@ -440,6 +419,6 @@ const windowStyle: React.CSSProperties = {
 const inputStyle: React.CSSProperties = {
   background: "rgba(255,255,255,0.06)",
   border: "1px solid rgba(255,255,255,0.1)",
-  borderRadius: 8, padding: "8px 12px",
+  padding: "8px 12px",
   color: "rgba(255,255,255,0.85)", fontSize: 13, width: "100%",
 };
